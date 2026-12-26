@@ -117,6 +117,13 @@
   }
   .link-btn.true-link{color:var(--gray-link);}
   .link-btn.no-underline{text-decoration:none;}
+  .body>*:not(.grow){flex-shrink:0;}
+  .linkrow.sway{transition:transform .7s ease-in-out;}
+  .check-btn{display:block;text-decoration:none;text-align:left;font-size:12px;}
+  .levels{display:flex;justify-content:center;gap:8px;margin:0 0 18px;}
+  .levels .chip{padding:8px 13px;font-size:13px;}
+  .levels .chip[aria-pressed="true"]{border-color:var(--red);color:var(--red);background:#fff;}
+  .sub-actions{display:flex;justify-content:center;gap:12px;}
 
   .benefits{list-style:none;margin:4px 0 16px;padding:0;display:grid;gap:9px;}
   .benefits li{display:flex;gap:9px;align-items:center;font-size:14.5px;font-weight:600;color:#33415c;}
@@ -307,7 +314,7 @@
   <div class="stage" id="stage">
     <div id="screenHost"></div>
     <div class="stamp" id="stamp"><div class="seal">解約完了<small id="stampSub"></small></div></div>
-    <div class="penalty" id="penalty">ミス！ −3秒</div>
+    <div class="penalty" id="penalty">ミス！ −5秒</div>
   </div>
 </div>
 
@@ -337,7 +344,18 @@
   ];
 
   var TRUE_LABELS = ["解約手続きへ","それでも解約する","契約を終了する","サブスクリプションを解約","解約を確定する","退会・解約はこちら","解約手続きに進む"];
-  var DECOY_LINKS = ["プランを変更する","一時停止する","特典を確認する","更新日を確認する","支払い方法を変更","クーポンを受け取る","解約をやめる","契約を続ける","あとで決める","サポートに相談する","解約について相談","退会せずに続ける","利用規約","プライバシーポリシー","特定商取引法に基づく表示","よくある質問","お問い合わせ","アカウント設定","通知設定","家族プランの管理"];
+  var DECOY_LINKS = ["プランを変更する","一時停止する","特典を確認する","更新日を確認する","支払い方法を変更","クーポンを受け取る","あとで決める","サポートに相談する","利用規約","プライバシーポリシー","特定商取引法に基づく表示","よくある質問","お問い合わせ","アカウント設定","通知設定","家族プランの管理"];
+  /* 本物とまぎらわしいが、押しても解約にはならない文言。TRUE_LABELS と同じ意味の語は入れないこと */
+  var LOOKALIKES = ["解約予約","解約について","解約を検討","プラン変更","解約のご相談","解約手続きとは","解約の流れを見る","解約をやめる","解約せず変更する","解約を取り消す","解約後の料金","解約を延期する","解約手続きを中止","解約予約の確認","解約前のご確認","解約理由の一覧","退会・解約とは","退会をやめる","契約を更新する","契約を継続する","契約内容を確認する","サブスクリプションを継続"];
+  var CHECK_LABELS = ["契約の継続に同意する","特典の自動適用に同意する","お得な案内を受け取る","更新後の料金に同意する"];
+  var FINAL_TRUE = ["解約する","はい、解約します","解約を確定する"];
+  var FINAL_DECOYS = ["解約しない","解約をやめる","いいえ、続けます","解約を保留する","解約予約にする","解約を中止する","はい、継続します"];
+  var STOP_POPUPS = [
+    {h:"ちょっと待ってください！",p:"今だけ <b>1ヶ月無料</b> で続けられます。",b:"無料で続ける"},
+    {h:"ポイントが消えます！",p:"保有ポイントは解約と同時に失効します。",b:"ポイントを守る"},
+    {h:"本当にいいんですか？",p:"みなさん <b>継続</b> を選んでいます。",b:"やっぱり続ける"},
+    {h:"限定クーポン到着！",p:"次回のお支払いが <b>70% OFF</b> になります。",b:"クーポンを使う"}
+  ];
 
   /* ---------------- utils ---------------- */
   function shuffle(a){ a=a.slice(); for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i];a[i]=a[j];a[j]=t; } return a; }
@@ -398,32 +416,60 @@
   drawMute();
 
   /* ---------------- game state ---------------- */
-  var GAME_MS=60000, PENALTY_MS=3000;
+  var GAME_MS=60000;
+  /* ミス：1回目 PENALTY_MS、解約成功をはさまず続けると STEP ずつ増え MAX で頭打ち */
+  var PENALTY_MS=5000, PENALTY_STEP_MS=2000, PENALTY_MAX_MS=9000;
+  /* 難易度調整はここだけ触ればよい。
+     links:リンク数[開始,上限]  look:まぎらわしい文言の割合  size:文字px[開始,下限]
+     tricks:解約n個目から仕掛け数[[n,数],...]  popups:同じく時間差ポップアップの枚数
+     checks:外す同意チェック数  groups:リンクの分散数  swap:本物の位置を途中で入れ替える */
+  var LEVELS={
+    normal:{name:"普通",        links:[6,12], look:.6, size:[11.5,9],  colors:["#929db0","#a3adbd","#b3bcca"],
+            tricks:[[0,0],[2,1],[4,2]], popups:[[0,1],[3,2],[6,3]], checks:1, groups:2, swap:false},
+    hard:  {name:"難しい",      links:[9,14], look:.75,size:[10.5,8.5],colors:["#a3adbd","#b3bcca","#bec6d2"],
+            tricks:[[0,1],[1,2],[4,3]], popups:[[0,2],[3,3]],       checks:2, groups:3, swap:true},
+    insane:{name:"すごく難しい",links:[12,16],look:.9, size:[9.5,8],   colors:["#b3bcca","#bec6d2","#c6cdd8"],
+            tricks:[[0,2],[1,3],[3,4]], popups:[[0,3],[3,4]],       checks:3, groups:3, swap:true}
+  };
+  var level="normal", streak=0, lostMs=0;
   var playing=false, deadline=0, timerId=null, lastTickSec=99, lastShownSec=-1, dangerOn=false;
-  var cancelled=0, saved=0, mistakes=0, best=0, lock=false;
+  var cancelled=0, saved=0, mistakes=0, best={normal:0,hard:0,insane:0}, lock=false;
   var svcQueue=[], tplQueue=[], lastTpl="";
 
+  function step(table,n){ var v=0; table.forEach(function(r){ if(n>=r[0]) v=r[1]; }); return v; }
   function difficulty(){
-    var c=cancelled;
+    var c=cancelled, L=LEVELS[level];
     return {
-      decoys: Math.min(3+Math.floor(c*0.9), 9),           // link decoys
-      trueSize: Math.max(10, 13.5 - c*0.45),              // px
-      trueColor: c<3 ? "#8b95a7" : (c<7 ? "#9aa4b5" : "#aab3c2"),
-      underline: c<5
+      decoys: Math.min(L.links[0]+c, L.links[1]),
+      trueSize: Math.max(L.size[1], L.size[0]-c*0.4),
+      trueColor: L.colors[c<3?0:(c<6?1:2)],
+      underline: c<4,
+      look: L.look, groups: L.groups, swap: L.swap,
+      tricks: step(L.tricks,c), popups: step(L.popups,c), checks: L.checks
     };
   }
-
-  function trueBtn(label, cls){
+  /* 本物と同じ薄さ・小ささ。ダミーにも使い「一番薄いのが本物」で見抜けないようにする */
+  function faint(){
     var d=difficulty();
-    return '<button type="button" class="link-btn true-link '+(cls||"")+(d.underline?"":" no-underline")
-      +'" data-true="1" style="font-size:'+d.trueSize+'px;color:'+d.trueColor+'">'+esc(label)+'</button>';
+    return ' style="font-size:'+d.trueSize+'px;color:'+d.trueColor+'"';
+  }
+
+  function trueBtn(label){
+    return '<button type="button" class="link-btn'+(difficulty().underline?"":" no-underline")
+      +'" data-true="1"'+faint()+'>'+esc(label)+'</button>';
   }
   function decoyLink(label){
-    return '<button type="button" class="link-btn" data-decoy="1">'+esc(label)+'</button>';
+    var look=LOOKALIKES.indexOf(label)>=0;
+    return '<button type="button" class="link-btn'+(look&&!difficulty().underline?" no-underline":"")
+      +'" data-decoy="1"'+(look?faint():"")+'>'+esc(label)+'</button>';
+  }
+  function decoyLabels(n){
+    var k=Math.round(n*difficulty().look);
+    return shuffle(shuffle(LOOKALIKES).slice(0,k).concat(shuffle(DECOY_LINKS).slice(0,n-k)));
   }
   /* shuffled row of links containing exactly one true link */
   function linkRow(trueLabel, nDecoys){
-    var items=shuffle(DECOY_LINKS).slice(0,nDecoys).map(function(l){return decoyLink(l);});
+    var items=decoyLabels(nDecoys).map(decoyLink);
     items.push(trueBtn(trueLabel));
     return '<div class="linkrow">'+shuffle(items).join("")+'</div>';
   }
@@ -453,7 +499,7 @@
     },
     popup: function(s){
       var d=difficulty();
-      var items=shuffle(DECOY_LINKS).slice(0,Math.max(2,d.decoys-2)).map(decoyLink);
+      var items=decoyLabels(d.decoys-2).map(decoyLink);
       items.push(trueBtn("それでも解約する"));
       return wrap(s,
         '<h2>マイページ</h2><p class="lead">ご契約内容の確認・変更ができます。</p>'
@@ -461,7 +507,7 @@
         +'<button type="button" class="row-btn" data-decoy="1">お支払い方法<span class="chev">›</span></button>'
         +'<button type="button" class="row-btn" data-decoy="1">ポイント残高<span class="chev">›</span></button></div>'
         +'<div class="dim"><div class="modal">'
-        +'<button type="button" class="x" data-decoy="1" aria-label="閉じる">✕</button>'
+        +'<button type="button" class="x" data-repop="1" aria-label="閉じる">✕</button>'
         +'<h2>ちょっと待ってください！</h2>'
         +'<p class="lead">今なら<b>3ヶ月間 半額</b>で続けられます。<br>このオファーは今回限りです。</p>'
         +'<button type="button" class="big-btn" data-decoy="1">半額で続ける</button>'
@@ -470,27 +516,27 @@
     },
     settings: function(s){
       var d=difficulty();
+      var rowStyle=' style="font-size:'+Math.max(11,d.trueSize+1)+'px;color:'+d.trueColor+'"';
       var rows=["アカウント情報","お支払い方法","通知設定","プランの変更","一時停止","ポイント・クーポン","家族メンバーの管理","視聴履歴"];
-      var items=shuffle(rows).slice(0,Math.min(4+Math.floor(cancelled/2),7)).map(function(r){
-        return '<button type="button" class="row-btn" data-decoy="1">'+esc(r)+'<span class="chev">›</span></button>';
+      var items=shuffle(rows).slice(0,3).concat(shuffle(["解約について","解約予約","解約を検討","契約の更新","契約の継続","退会・解約とは","解約のご相談"]).slice(0,4)).map(function(r){
+        return '<button type="button" class="row-btn" data-decoy="1"'+(/解約|契約/.test(r)?rowStyle:"")+'>'+esc(r)+'<span class="chev">›</span></button>';
       });
-      var dd=difficulty();
-      items.push('<button type="button" class="row-btn true-link" data-true="1" style="font-size:'+Math.max(12,dd.trueSize+1)+'px;color:'+dd.trueColor+'">'
+      items.push('<button type="button" class="row-btn" data-true="1"'+rowStyle+'>'
         + esc(pick(["契約の終了","サブスクリプションを解約","退会・解約"])) + '<span class="chev">›</span></button>');
       return wrap(s,
         '<h2>アカウント設定</h2><p class="lead">各種お手続きはこちらから。</p>'
         +'<div class="rows">'+shuffle(items).join("")+'</div>'
         +'<div class="grow"></div>'
-        +'<div class="linkrow">'+shuffle(DECOY_LINKS).slice(0,Math.max(2,d.decoys-3)).map(decoyLink).join("")+'</div>');
+        +'<div class="linkrow">'+decoyLabels(d.decoys-4).map(decoyLink).join("")+'</div>');
     },
     similar: function(s){
-      var phrases=["解約をやめる","解約の取り消し","契約を続ける","解約について相談","解約せずに変更","退会を取りやめる","継続手続きへ","解約の予約を取消"];
-      var n=Math.min(3+Math.floor(cancelled*0.8),7);
-      var items=shuffle(phrases).slice(0,n).map(function(p){
-        return '<button type="button" class="mid-btn" data-decoy="1">'+esc(p)+'</button>';
+      var d=difficulty();
+      var st=' style="font-size:'+Math.max(11,d.trueSize+1)+'px;color:'+d.trueColor+'"';
+      var phrases=["解約をやめる","解約の取り消し","契約を続ける","解約について相談","解約せずに変更","退会を取りやめる","継続手続きへ","解約の予約を取消","解約予約","解約を検討","解約手続きとは","契約を更新する"];
+      var items=shuffle(phrases).slice(0,Math.min(d.decoys+1,11)).map(function(p){
+        return '<button type="button" class="mid-btn" data-decoy="1"'+st+'>'+esc(p)+'</button>';
       });
-      var dd=difficulty();
-      items.push('<button type="button" class="mid-btn true-link" data-true="1" style="font-size:'+Math.max(11.5,dd.trueSize+1)+'px;color:'+dd.trueColor+'">'
+      items.push('<button type="button" class="mid-btn" data-true="1"'+st+'>'
         + esc(pick(["解約手続きへ","契約を終了する","解約を確定する"])) + '</button>');
       return wrap(s,
         '<h2>手続きを選択してください</h2><p class="lead">お間違えのないようご確認ください。</p>'
@@ -573,20 +619,165 @@
         "特典の内容は予告なく変更される場合があります。","ポイントの有効期限は付与から6ヶ月です。",
         "家族メンバーの追加には別途手続きが必要です。","規約の改定時はメールにてお知らせいたします。"
       ];
-      var links=shuffle(DECOY_LINKS).slice(0,Math.max(3,d.decoys-2)).map(decoyLink);
+      var links=decoyLabels(d.decoys).map(decoyLink);
       links.push(trueBtn("解約手続きへ"));
-      links=shuffle(links);
-      var body=shuffle(filler).slice(0,6).map(esc).join("<br>");
+      /* 規約文のあちこちにリンクを紛れ込ませる */
+      var body=shuffle(links.concat(shuffle(filler).slice(0,5).map(function(t){ return '<span class="filler">'+esc(t)+'</span>'; }))).join(" ");
       return wrap(s,
         '<h2>ご契約内容のご確認</h2>'
         +'<p class="lead">以下の内容をご確認のうえ、お手続きください。</p>'
-        +'<div class="terms">'+body+'<br>'+links.join("　")+'</div>'
+        +'<div class="terms">'+body+'</div>'
         +'<div class="grow"></div>'
         +'<button type="button" class="big-btn" data-decoy="1">同意して続ける</button>');
     }
   };
 
+  /* ---------------- tricks ---------------- */
+  var stageTimers=[], graceUntil=0, needFinal=false;
+  var calmMotion=window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function later(fn,ms){ stageTimers.push(setTimeout(function(){ if(playing && !lock) fn(); },ms)); }
+  function clearStage(){ stageTimers.forEach(clearTimeout); stageTimers=[]; graceUntil=0; needFinal=false; }
+  /* 画面が突然変わった直後のタップは無効（ミス扱いしない） */
+  function grace(ms){ graceUntil=performance.now()+ms; }
+  function mainBox(){ return host.querySelector(".dim .modal")||host.querySelector(".body"); }
+  function gapInsert(box,el){
+    var kids=[].filter.call(box.children,function(k){ return !k.classList.contains("x"); });
+    box.insertBefore(el, kids[1+Math.floor(Math.random()*kids.length)]||null); /* 見出しより下 */
+  }
+
+  /* リンク群を分割し、画面のあちこちに置く */
+  function scatter(d){
+    var row=host.querySelector('.linkrow [data-true]');
+    if(!row) return;
+    row=row.parentNode;
+    var box=mainBox(), links=shuffle([].slice.call(row.children)), per=Math.ceil(links.length/d.groups);
+    row.remove();
+    while(links.length){
+      var r=document.createElement("div");
+      r.className="linkrow"; r.style.justifyContent=pick(["flex-start","center","flex-end"]);
+      links.splice(0,per).forEach(function(b){ r.appendChild(b); });
+      gapInsert(box,r);
+    }
+  }
+
+  /* スクロールなしで必ず収まるまで、本物以外を間引く */
+  function overflows(){
+    var scr=host.querySelector(".screen"), b=scr.querySelector(".body"), m=scr.querySelector(".modal");
+    return b.scrollHeight>b.clientHeight+1 || (m && m.offsetHeight>scr.clientHeight-24);
+  }
+  function fit(){
+    var order=[[".linkrow [data-decoy]",7],[".info",0],[".lead",0],[".filler",2],[".benefits li",1],
+      [".mid-btn[data-decoy]",5],[".row-btn[data-decoy]",5],[".linkrow [data-decoy], .terms [data-decoy]",3],
+      [".benefits, .warn, .chat, .coupon",0],[".chip",3],[".mid-btn[data-decoy], .row-btn[data-decoy]",3],
+      [".plans, .chips",0],[".big-btn small",0],[".linkrow [data-decoy], .terms [data-decoy]",2],[".filler, .mid-btn[data-decoy], .row-btn[data-decoy]",1],
+      [".body>.big-btn, .stack>.big-btn",0],["[data-check]",1],[".mid-btn[data-decoy]",0],[".linkrow [data-decoy], .terms [data-decoy]",1]];
+    order.forEach(function(o){
+      while(overflows()){
+        var els=host.querySelectorAll(o[0]);
+        if(els.length<=o[1]) break;
+        els[els.length-1].remove();
+        [].forEach.call(host.querySelectorAll(".linkrow:empty,.rows:empty,.stack:empty"),function(r){ r.remove(); });
+      }
+    });
+  }
+
+  function addChecks(n){
+    var box=mainBox();
+    shuffle(CHECK_LABELS).slice(0,n).forEach(function(t){
+      var b=document.createElement("button");
+      b.type="button"; b.className="link-btn check-btn"; b.dataset.check="1"; b.dataset.label=t;
+      setCheck(b,true); gapInsert(box,b);
+    });
+  }
+  function setCheck(b,on){
+    b.setAttribute("role","checkbox"); b.setAttribute("aria-checked",on?"true":"false");
+    b.textContent=(on?"☑ ":"☐ ")+b.dataset.label;
+  }
+
+  /* リンクがゆらゆら動く／本物の場所が入れ替わる */
+  function startMove(swap){
+    function sway(){
+      [].forEach.call(host.querySelectorAll(".linkrow"),function(r){
+        if(!r.children.length) return;
+        var L=Infinity,R=-Infinity;
+        [].forEach.call(r.children,function(b){ L=Math.min(L,b.offsetLeft); R=Math.max(R,b.offsetLeft+b.offsetWidth); });
+        var lo=Math.max(-34,r.offsetLeft-L), hi=Math.min(34,r.offsetLeft+r.offsetWidth-R);
+        r.classList.add("sway");
+        r.style.transform="translateX("+Math.round(lo+Math.random()*Math.max(0,hi-lo))+"px)";
+      });
+      later(sway,900);
+    }
+    function doSwap(){
+      var t=mainBox().querySelector("[data-true]");
+      var sib=t && [].filter.call(host.querySelectorAll("[data-decoy]:not(.wrong)"),function(b){ return b.className===t.className && mainBox().contains(b); });
+      if(sib && sib.length){
+        var o=pick(sib);
+        var exch=function(){ var m=document.createComment(""); t.replaceWith(m); o.replaceWith(t); m.replaceWith(o); };
+        exch(); if(overflows()) exch(); else grace(350);
+      }
+      later(doSwap,2200);
+    }
+    later(sway,300);
+    if(swap || !host.querySelector(".linkrow [data-true]")) later(doSwap,2000);
+  }
+
+  function openModal(inner,cls){
+    var scr=host.querySelector(".screen"), dim=document.createElement("div");
+    dim.className="dim "+cls; dim.style.zIndex=4;
+    dim.innerHTML='<div class="modal">'+inner+'</div>';
+    scr.appendChild(dim);
+    var m=dim.firstChild, room=Math.max(0,(scr.clientHeight-m.offsetHeight)/2-12);
+    m.style.top=Math.round((Math.random()*2-1)*Math.min(room,110))+"px";
+    m.style.left=Math.round((Math.random()*2-1)*12)+"px";
+    grace(350);
+    return dim;
+  }
+  /* 引き止めポップアップ。✕ か小さな文字で閉じる（閉じるのはミスではない） */
+  function stopPopup(p){
+    var x=Math.random()<.5;
+    var links=shuffle(["特典を見る","あとで確認する","詳しく見る"]).slice(0,2).map(decoyLink);
+    if(!x) links.push('<button type="button" class="link-btn" data-close="1"'+faint()+'>'+pick(["閉じる","いいえ、結構です"])+'</button>');
+    openModal((x?'<button type="button" class="x" data-close="1" aria-label="閉じる">✕</button>':'')
+      +'<h2>'+p.h+'</h2><p class="lead">'+p.p+'</p>'
+      +'<button type="button" class="big-btn" data-decoy="1">'+p.b+'</button>'
+      +'<div class="linkrow">'+shuffle(links).join("")+'</div>',"stop");
+    sndTick();
+  }
+  function finalConfirm(oldTrue){
+    needFinal=false;
+    oldTrue.removeAttribute("data-true");
+    var items=shuffle(FINAL_DECOYS).slice(0,5).map(function(t){ return '<button type="button" class="mid-btn" data-decoy="1">'+t+'</button>'; });
+    items.push('<button type="button" class="mid-btn" data-true="1">'+pick(FINAL_TRUE)+'</button>');
+    openModal('<h2>最終確認</h2><p class="lead">本当によろしいですか？</p><div class="grid">'+shuffle(items).join("")+'</div>',"final");
+    sndTick();
+  }
+
+  function applyTricks(tpl){
+    var d=difficulty();
+    var pool=["check","final"];
+    if(!calmMotion) pool.push("move");
+    if(tpl!=="popup") pool.push("popups");
+    var on=shuffle(pool).slice(0,d.tricks);
+    if(tpl!=="terms") scatter(d);
+    if(on.indexOf("check")>=0) addChecks(d.checks);
+    fit();
+    needFinal=on.indexOf("final")>=0;
+    if(on.indexOf("move")>=0) startMove(d.swap);
+    if(on.indexOf("popups")>=0){
+      shuffle(STOP_POPUPS).slice(0,d.popups).forEach(function(p,i){
+        later(function(){ stopPopup(p); }, 700+i*1300+Math.random()*400);
+      });
+    }
+  }
+  function flash(text){
+    penalty.textContent=text;
+    var scr=host.querySelector(".screen");
+    if(scr){ scr.classList.remove("shake"); void scr.offsetWidth; scr.classList.add("shake"); }
+    penalty.classList.remove("on"); void penalty.offsetWidth; penalty.classList.add("on");
+  }
+
   function nextStage(){
+    clearStage();
     if(svcQueue.length===0) svcQueue=shuffle(SERVICES);
     var svc=svcQueue.pop();
     var tpl;
@@ -600,21 +791,30 @@
     host.innerHTML=TEMPLATES[tpl](svc);
     host.dataset.price=svc.price;
     host.dataset.name=svc.name;
+    applyTricks(tpl);
   }
 
   /* ---------------- flow ---------------- */
   function showTitle(){
-    playing=false; hud.classList.remove("on"); timerbar.classList.remove("on");
+    playing=false; clearStage(); hud.classList.remove("on"); timerbar.classList.remove("on");
     host.innerHTML='<div class="panel">'+pigSVG()
       +'<h1 class="title">解約ボタンは<br><span class="hl">どこ</span>？</h1>'
-      +'<p class="tagline">60秒で、隠れた解約ボタンを何個見つけられる？<br>間違えると −3秒。</p>'
+      +'<p class="tagline">60秒で、隠れた解約ボタンを何個見つけられる？<br>間違えると −5秒。</p>'
+      +'<div class="levels">'+Object.keys(LEVELS).map(function(k){
+          return '<button type="button" class="chip" data-level="'+k+'" aria-pressed="'+(k===level)+'">'+LEVELS[k].name+'</button>';}).join("")+'</div>'
       +'<button type="button" class="start-btn" id="startBtn">はじめる</button></div>';
     $("startBtn").addEventListener("click",startGame);
+    [].forEach.call(host.querySelectorAll("[data-level]"),function(b){
+      b.addEventListener("click",function(){
+        level=b.dataset.level;
+        [].forEach.call(host.querySelectorAll("[data-level]"),function(o){ o.setAttribute("aria-pressed",o===b?"true":"false"); });
+      });
+    });
   }
 
   function startGame(){
     ensureAudio();
-    cancelled=0; saved=0; mistakes=0; lock=false; lastTpl="";
+    cancelled=0; saved=0; mistakes=0; streak=0; lostMs=0; lock=false; lastTpl="";
     svcQueue=shuffle(SERVICES); tplQueue=shuffle(Object.keys(TEMPLATES));
     countNum.textContent="0"; saveNum.textContent="0";
     hud.classList.add("on"); timerbar.classList.add("on");
@@ -640,7 +840,7 @@
   }
 
   function tick(){
-    if(!playing) return;
+    if(!playing || document.hidden) return; /* 裏に回っている間は止める */
     var remain=deadline-performance.now();
     if(remain<=0){ timeNum.textContent="0"; endGame(); return; }
     var sec=Math.ceil(remain/1000);
@@ -666,13 +866,13 @@
 
   function endGame(){
     playing=false; lock=true;
-    clearInterval(timerId);
+    clearInterval(timerId); clearStage();
     sndEnd();
-    if(cancelled>best) best=cancelled;
+    if(cancelled>best[level]) best[level]=cancelled;
     hud.classList.remove("on"); timerbar.classList.remove("on");
     var tier=tierFor(cancelled);
     var avg=cancelled>0 ? (60/cancelled).toFixed(1) : "—";
-    var shareText="【解約ボタンはどこ】\n60秒で "+cancelled+"個 解約できた！\n肩書き："+tier+"\n月額 ¥"+yen(saved)+" の節約（年間 ¥"+yen(saved*12)+"）\n#解約ボタンはどこ #個人開発";
+    var shareText="【解約ボタンはどこ】"+(level==="normal"?"":"難易度："+LEVELS[level].name)+"\n60秒で "+cancelled+"個 解約できた！\n肩書き："+tier+"\n月額 ¥"+yen(saved)+" の節約（年間 ¥"+yen(saved*12)+"）\n#解約ボタンはどこ #個人開発";
     host.innerHTML='<div class="panel">'
       +'<div class="result-card">'+pigSVG(cancelled>=5?"happy":"")
       +'<p class="rt">解約ボタンはどこ？</p>'
@@ -681,18 +881,20 @@
       +'<div class="stats">'
       +'<div class="st"><b>¥'+yen(saved)+'</b><small>月額節約</small></div>'
       +'<div class="st"><b>¥'+yen(saved*12)+'</b><small>年間節約</small></div>'
-      +'<div class="st"><b>'+mistakes+'回</b><small>ミス（−'+(mistakes*3)+'秒）</small></div>'
+      +'<div class="st"><b>'+mistakes+'回</b><small>ミス（−'+Math.round(lostMs/1000)+'秒）</small></div>'
       +'</div></div>'
       +'<div class="result-actions">'
       +'<a class="x-btn" target="_blank" rel="noopener" href="https://x.com/intent/post?text='+encodeURIComponent(shareText)+'">'
       +'<svg viewBox="0 0 24 24"><path d="M18.9 2H22l-6.8 7.8L23.2 22h-6.3l-4.9-6.4L6.4 22H3.3l7.3-8.3L2.8 2h6.4l4.4 5.9L18.9 2zm-1.1 18h1.7L7.1 3.9H5.3L17.8 20z"/></svg>'
       +'結果をXでポスト</a>'
       +'<button type="button" class="retry-btn" id="retryBtn">もう一度挑戦</button>'
-      +'<button type="button" class="copy-btn" id="copyBtn">結果文をコピー</button>'
+      +'<div class="sub-actions"><button type="button" class="copy-btn" id="copyBtn">結果文をコピー</button>'
+      +'<button type="button" class="copy-btn" id="levelBtn">難易度：'+LEVELS[level].name+' ›</button></div>'
       +'</div>'
-      +(best>cancelled?'<div class="best">自己ベスト：解約 '+best+'個</div>':'')
+      +(best[level]>cancelled?'<div class="best">自己ベスト：解約 '+best[level]+'個</div>':'')
       +'</div>';
     $("retryBtn").addEventListener("click",startGame);
+    $("levelBtn").addEventListener("click",showTitle);
     $("copyBtn").addEventListener("click",function(){
       var btn=this;
       function done(){ btn.textContent="コピーしました ✓"; setTimeout(function(){btn.textContent="結果文をコピー";},1800); }
@@ -713,9 +915,17 @@
   host.addEventListener("click",function(e){
     if(!playing || lock) return;
     var btn=e.target.closest("button");
-    if(!btn) return;
+    if(!btn || performance.now()<graceUntil) return;
+    if(btn.dataset.close){ btn.closest(".dim").remove(); sndTick(); return; }
+    if(btn.dataset.repop){ /* 閉じてもまた出てくる（時間を失うだけ） */
+      var md=btn.closest(".modal"); md.style.animation="none"; void md.offsetWidth; md.style.animation="";
+      sndTick(); return;
+    }
+    if(btn.dataset.check){ setCheck(btn,btn.getAttribute("aria-checked")!=="true"); sndTick(); return; }
     if(btn.dataset.true){
-      lock=true;
+      if(host.querySelector('[data-check][aria-checked="true"]')){ flash("チェックが残っています"); sndTick(); return; }
+      if(needFinal){ finalConfirm(btn); return; }
+      lock=true; streak=0;
       var price=parseInt(host.dataset.price,10)||0;
       cancelled++; saved+=price;
       countNum.textContent=cancelled; saveNum.textContent=yen(saved);
@@ -732,13 +942,12 @@
     } else if(btn.dataset.decoy){
       if(btn.classList.contains("wrong")) return;
       btn.classList.add("wrong");
-      mistakes++;
-      deadline-=PENALTY_MS;
+      mistakes++; streak++;
+      var loss=Math.min(PENALTY_MS+(streak-1)*PENALTY_STEP_MS, PENALTY_MAX_MS);
+      deadline-=loss; lostMs+=loss;
       syncTimerBar();
       sndBad();
-      var scr=host.querySelector(".screen");
-      if(scr){ scr.classList.remove("shake"); void scr.offsetWidth; scr.classList.add("shake"); }
-      penalty.classList.remove("on"); void penalty.offsetWidth; penalty.classList.add("on");
+      flash((streak>1?"連続ミス！ −":"ミス！ −")+(loss/1000)+"秒");
       if(navigator.vibrate) navigator.vibrate(60);
     }
   });
